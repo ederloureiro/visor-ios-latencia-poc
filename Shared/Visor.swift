@@ -8,7 +8,10 @@ struct Block: Codable {
     let work_state: String
 }
 
-struct Reminder: Codable { let title: String }
+struct Reminder: Codable {
+    let title: String
+    let revision: String?
+}
 
 struct Snapshot: Codable {
     let current: Block?
@@ -105,4 +108,5 @@ enum VisorAPI {
         return try JSONDecoder().decode(Snapshot.self, from: data)
     }
 }
+
 

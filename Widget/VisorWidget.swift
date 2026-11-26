@@ -26,8 +26,42 @@ struct SelectReminder: AppIntent {
     init(index: Int) { self.index = index }
 
     func perform() async throws -> some IntentResult {
+        storage.removeObject(forKey: "armedReminder")
         storage.set(index, forKey: "selection")
         storage.set(Date.now, forKey: "lastTap")
+        return .result()
+    }
+}
+
+struct CompleteReminder: AppIntent {
+    static var title: LocalizedStringResource = "Concluir lembrete"
+    static var isDiscoverable: Bool = false
+    static var openAppWhenRun: Bool = false
+    @Parameter(title: "Ocorrência") var revision: String
+    @Parameter(title: "Confirmar") var confirm: Bool
+    init() {}
+    init(_ revision: String, confirm: Bool) { self.revision = revision; self.confirm = confirm }
+
+    func perform() async throws -> some IntentResult {
+        let pairing = try Pairing.load()
+        guard let code = pairing.controlCode, let cached = Cached.load(pairing),
+              Entry(cached).selectedRevision == revision else { return .result() }
+        storage.set(Date.now, forKey: "lastTap")
+        if !confirm {
+            storage.set(revision, forKey: "armedReminder")
+            storage.set(Date.now.addingTimeInterval(15), forKey: "reminderDeadline")
+            return .result()
+        }
+        let armed = storage.string(forKey: "armedReminder")
+        storage.removeObject(forKey: "armedReminder")
+        guard armed == revision, let end = storage.object(forKey: "reminderDeadline") as? Date,
+              end > .now else { return .result() }
+        do {
+            try await VisorAPI.command("reminder_done", revision: revision, code: code)
+            storage.set("hourglass", forKey: "reminderStatus")
+        } catch { storage.set("exclamationmark.circle", forKey: "reminderStatus") }
+        storage.set(revision, forKey: "sentReminder")
+        storage.set(Date.now, forKey: "messageTime")
         return .result()
     }
 }
@@ -68,7 +102,23 @@ struct ControlBlock: AppIntent {
 }
 
 private struct Entry: TimelineEntry {
-    let date = Date.now
+    var date = Date.now
+    var selectedRevision: String? {
+        guard let rows = snapshot?.reminders, rows.indices.contains(index) else { return nil }
+        return rows[index].revision
+    }
+    let armed = storage.string(forKey: "armedReminder")
+    let deadline = storage.object(forKey: "reminderDeadline") as? Date ?? .distantPast
+    let sent = storage.string(forKey: "sentReminder")
+    let sentTime = storage.object(forKey: "messageTime") as? Date ?? .distantPast
+    let status = storage.string(forKey: "reminderStatus")
+
+    var entries: [Entry] {
+        guard armed != nil, armed == selectedRevision, deadline > date else { return [self] }
+        var expired = self
+        expired.date = deadline
+        return [self, expired]
+    }
     var snapshot: Snapshot?
     var index = 0
     var message = ""
@@ -111,7 +161,7 @@ private struct Provider: TimelineProvider {
             let lastTap = storage.object(forKey: "lastTap") as? Date ?? .distantPast
             if let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
                 let due = cached.fetched.addingTimeInterval(interval)
-                completion(Timeline(entries: [Entry(cached, offline: due < .now)], policy: .after(max(due, .now.addingTimeInterval(10)))))
+                completion(Timeline(entries: Entry(cached, offline: due < .now).entries, policy: .after(max(due, .now.addingTimeInterval(10)))))
                 return
             }
             let entry: Entry
@@ -126,7 +176,7 @@ private struct Provider: TimelineProvider {
             } catch {
                 entry = Entry(cached, message: "HostStack indisponível.", offline: true)
             }
-            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(interval))))
+            completion(Timeline(entries: entry.entries, policy: .after(.now.addingTimeInterval(interval))))
         }
     }
 }
@@ -201,7 +251,18 @@ private struct VisorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 let reminders = snapshot.reminders
                 HStack(spacing: 0) {
-                    Image(systemName: "bell").foregroundStyle(accent).frame(width: 44)
+                    if entry.canControl, let revision = entry.selectedRevision {
+                        let confirm = entry.armed == revision && entry.deadline > entry.date
+                        let recent = entry.sent == revision && entry.sentTime.addingTimeInterval(100) > entry.date
+                        let symbol = confirm ? "checkmark" : (recent ? entry.status ?? "bell" : "bell")
+                        Button(intent: CompleteReminder(revision, confirm: confirm)) {
+                            Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(accent)
+                        .disabled(recent && entry.status == "hourglass")
+                        .accessibilityLabel(Text(confirm ? "Confirmar conclusão" : (recent && entry.status == "hourglass" ? "Aguardando Windows" : "Concluir lembrete")))
+                    } else {
+                        Image(systemName: "bell").foregroundStyle(accent).frame(width: 44)
+                    }
                     Text(reminders.isEmpty ? "Sem lembretes" : reminders[entry.index].title)
                         .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     if reminders.count > 1 {
@@ -238,3 +299,4 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+
