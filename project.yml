@@ -29,6 +29,8 @@ targets:
     info:
       path: Widget/Info.plist
       properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Visor nativo
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

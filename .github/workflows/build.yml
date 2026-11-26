@@ -20,7 +20,7 @@ jobs:
           ext="$app/PlugIns/VisorWidget.appex"
           test -x "$app/VisorPOC"
           test -x "$ext/VisorWidget"
-          lipo -verify_arch arm64 "$ext/VisorWidget"
+          lipo "$ext/VisorWidget" -verify_arch arm64
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
           mkdir Payload
           cp -R "$app" Payload/
