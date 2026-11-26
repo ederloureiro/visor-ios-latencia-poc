@@ -22,6 +22,11 @@ jobs:
           test -x "$ext/VisorWidget"
           lipo "$ext/VisorWidget" -verify_arch arm64
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
+          for bundle in "$ext" "$app"; do
+            codesign --force --sign - --entitlements Visor.entitlements "$bundle"
+            codesign -d --entitlements - "$bundle" 2>/dev/null | python3 -c 'import sys, plistlib; assert plistlib.load(sys.stdin.buffer)["com.apple.security.application-groups"] == ["group.br.arq.ederloureiro.visor"]'
+          done
+          codesign --verify --deep "$app"
           mkdir Payload
           cp -R "$app" Payload/
           /usr/bin/zip -qry VisorPOC.ipa Payload
@@ -29,3 +34,5 @@ jobs:
         with:
           name: VisorPOC-iPhone
           path: VisorPOC.ipa
+
+

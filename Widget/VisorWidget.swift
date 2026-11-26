@@ -2,13 +2,18 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-private enum Reminders {
-    static let titles = ["Separar amostras de teste", "Revisar planta fictícia", "Arquivar croqui de teste"]
-    private static let key = "selectedReminder"
+private let storage = UserDefaults.standard
 
-    static var index: Int {
-        get { min(max(UserDefaults.standard.integer(forKey: key), 0), titles.count - 1) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+private struct Cached: Codable {
+    let generation: UUID
+    let snapshot: Snapshot
+    let fetched: Date
+
+    static func load(_ pairing: Pairing) -> Cached? {
+        guard let data = storage.data(forKey: "snapshot"),
+              let cached = try? JSONDecoder().decode(Self.self, from: data),
+              cached.generation == pairing.generation else { return nil }
+        return cached
     }
 }
 
@@ -16,72 +21,141 @@ struct SelectReminder: AppIntent {
     static var title: LocalizedStringResource = "Selecionar lembrete"
     static var isDiscoverable: Bool = false
     static var openAppWhenRun: Bool = false
-
     @Parameter(title: "Posição") var index: Int
-
     init() {}
     init(index: Int) { self.index = index }
 
     func perform() async throws -> some IntentResult {
-        if Reminders.titles.indices.contains(index) { Reminders.index = index }
+        storage.set(index, forKey: "selection")
+        storage.set(Date.now, forKey: "lastTap")
         return .result()
     }
 }
 
 private struct Entry: TimelineEntry {
-    let date: Date
-    let index: Int
+    let date = Date.now
+    var snapshot: Snapshot?
+    var index = 0
+    var message = ""
+    var offline = false
+
+    init(_ cached: Cached? = nil, message: String = "", offline: Bool = false) {
+        snapshot = cached?.snapshot
+        let count = snapshot?.reminders.count ?? 0
+        index = min(max(0, storage.integer(forKey: "selection")), max(0, count - 1))
+        self.message = message
+        self.offline = offline
+    }
 }
 
 private struct Provider: TimelineProvider {
-    func placeholder(in context: Context) -> Entry { Entry(date: .now, index: 0) }
+    func placeholder(in context: Context) -> Entry { Entry(message: "Visor do Windows") }
 
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(date: .now, index: Reminders.index))
+        let cached = (try? Pairing.load()).flatMap(Cached.load)
+        completion(context.isPreview ? placeholder(in: context) : Entry(cached, message: "Conecte o Visor no app."))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        completion(Timeline(entries: [Entry(date: .now, index: Reminders.index)], policy: .never))
+        Task {
+            guard let pairing = try? Pairing.load() else {
+                completion(Timeline(entries: [Entry(message: "Abra o app Visor POC e informe o código de leitura.")], policy: .after(.now.addingTimeInterval(900))))
+                return
+            }
+            let cached = Cached.load(pairing)
+            let interval: TimeInterval = 300
+            let lastTap = storage.object(forKey: "lastTap") as? Date ?? .distantPast
+            if let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
+                let due = cached.fetched.addingTimeInterval(interval)
+                completion(Timeline(entries: [Entry(cached, offline: due < .now)], policy: .after(max(due, .now.addingTimeInterval(10)))))
+                return
+            }
+            let entry: Entry
+            do {
+                let snapshot = try await VisorAPI.read(pairing.code)
+                let fresh = Cached(generation: pairing.generation, snapshot: snapshot, fetched: .now)
+                if let encoded = try? JSONEncoder().encode(fresh) { storage.set(encoded, forKey: "snapshot") }
+                entry = Entry(fresh)
+            } catch VisorError.unauthorized {
+                storage.removeObject(forKey: "snapshot")
+                entry = Entry(message: "Código recusado. Reconecte pelo app.")
+            } catch {
+                entry = Entry(cached, message: "HostStack indisponível.", offline: true)
+            }
+            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(interval))))
+        }
     }
 }
 
-private struct ReminderView: View {
+private struct VisorView: View {
     let entry: Entry
-    private let count = Reminders.titles.count
+    let accent = Color(red: 0.84, green: 0.77, blue: 0.96)
 
-    private func arrow(_ symbol: String, label: String, offset: Int) -> some View {
-        Button(intent: SelectReminder(index: (entry.index + offset + count) % count)) {
-            Image(systemName: symbol)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
+    private func light(_ name: String) -> Color {
+        let name = name.lowercased()
+        if name.contains("ederloureiro") { return .orange }
+        if name.contains("loba") { return accent }
+        if name.contains("chromix") { return .white }
+        return .green
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ index: Int) -> some View {
+        Button(intent: SelectReminder(index: index)) {
+            Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel(Text(label))
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            Image(systemName: "bell")
-            Text(Reminders.titles[entry.index])
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            arrow("chevron.left", label: "Anterior", offset: -1)
-            Text("\(entry.index + 1)/\(count)").font(.caption.monospacedDigit())
-            arrow("chevron.right", label: "Próximo", offset: 1)
+        VStack(alignment: .leading, spacing: 6) {
+            if let snapshot = entry.snapshot {
+                HStack(spacing: 5) {
+                    Text("PRÓXIMO").font(.caption2.bold()).foregroundStyle(accent)
+                    if let next = snapshot.next {
+                        Text(String(next.start.dropFirst(11).prefix(5)) + " · " + next.title)
+                    } else { Text("Agenda livre") }
+                    Spacer(minLength: 0)
+                    if entry.offline { Image(systemName: "clock.badge.exclamationmark").accessibilityLabel("Última leitura salva") }
+                }.font(.subheadline.weight(.semibold)).lineLimit(1)
+                Divider()
+                let current = snapshot.current
+                HStack(spacing: 6) {
+                    Circle().fill(light(current?.company ?? "")).frame(width: 9, height: 9)
+                    Text(current?.company.nonEmpty ?? "AGENDA").fontWeight(.bold)
+                    Text(current?.project.nonEmpty ?? current?.title ?? "Sem atividade programada")
+                    if let state = current?.work_state, ["paused", "suspended"].contains(state) {
+                        Image(systemName: state == "paused" ? "pause.fill" : "hand.raised.fill")
+                    }
+                }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                let reminders = snapshot.reminders
+                HStack(spacing: 0) {
+                    Image(systemName: "bell").foregroundStyle(accent).padding(.trailing, 6)
+                    Text(reminders.isEmpty ? "Sem lembretes" : reminders[entry.index].title)
+                        .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    if reminders.count > 1 {
+                        arrow("chevron.left", "Lembrete anterior", (entry.index + reminders.count - 1) % reminders.count)
+                        Text("\(entry.index + 1)/\(reminders.count)").font(.caption2.monospacedDigit())
+                        arrow("chevron.right", "Próximo lembrete", (entry.index + 1) % reminders.count)
+                    }
+                }.padding(.horizontal, 8).frame(minHeight: 44).background(.white.opacity(0.09), in: Capsule())
+            } else { Text(entry.message).font(.callout) }
         }
+        .privacySensitive()
         .foregroundStyle(.white)
-        .containerBackground(for: .widget) { Color(white: 0.16) }
+        .containerBackground(for: .widget) { Color(white: 0.15).opacity(0.86) }
     }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 @main
 struct VisorWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "VisorLatency", provider: Provider()) { entry in
-            ReminderView(entry: entry)
-        }
-        .configurationDisplayName("Visor nativo")
-        .description("Teste das setas com três lembretes fictícios.")
-        .supportedFamilies([.systemMedium])
+        StaticConfiguration(kind: "VisorLatency", provider: Provider()) { VisorView(entry: $0) }
+            .configurationDisplayName("Visor nativo")
+            .description("Bloco atual, próximo bloco e lembretes do Windows.")
+            .supportedFamilies([.systemMedium])
     }
 }

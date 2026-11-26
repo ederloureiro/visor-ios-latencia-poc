@@ -5,14 +5,14 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: 2
+    MARKETING_VERSION: "0.2"
     TARGETED_DEVICE_FAMILY: "1"
 targets:
   VisorPOC:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: br.arq.ederloureiro.visorlatencia
@@ -25,7 +25,7 @@ targets:
   VisorWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget]
+    sources: [Widget, Shared]
     info:
       path: Widget/Info.plist
       properties:
@@ -44,3 +44,4 @@ schemes:
     build:
       targets:
         VisorPOC: all
+
