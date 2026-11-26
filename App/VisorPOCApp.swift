@@ -40,15 +40,24 @@ private struct Setup: View {
                 SecureField("Código de controle do Windows", text: $controlCode)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Habilitar controles") {
-                    do {
-                        var pairing = try Pairing.load()
-                        pairing.controlCode = controlCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                        try pairing.save()
-                        controlCode = ""
-                        WidgetCenter.shared.reloadTimelines(ofKind: "VisorLatency")
-                        message = "Código de controle salvo."
-                    } catch { message = "Conecte primeiro com o código de leitura." }
-                }.disabled(controlCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Task {
+                        busy = true
+                        defer { busy = false }
+                        do {
+                            guard var pairing = try? Pairing.load() else {
+                                message = "Conecte primeiro com o código de leitura."
+                                return
+                            }
+                            let code = controlCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                            try await VisorAPI.verifyControl(code)
+                            pairing.controlCode = code
+                            try pairing.save()
+                            controlCode = ""
+                            WidgetCenter.shared.reloadTimelines(ofKind: "VisorLatency")
+                            message = "Controle verificado na HostStack."
+                        } catch { message = error.localizedDescription }
+                    }
+                }.disabled(busy || controlCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Section("Atalho de chat") {
                 TextField("Link da conversa no ChatGPT", text: $chat)
@@ -81,4 +90,5 @@ private struct Setup: View {
         }
     }
 }
+
 

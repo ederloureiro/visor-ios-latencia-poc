@@ -79,7 +79,36 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+enum ControlError: LocalizedError {
+    case denied, changed, http(Int)
+    var errorDescription: String? {
+        switch self {
+        case .denied: return "Código de controle recusado. Confira o código de controle do Windows."
+        case .changed: return "O item mudou. Atualize o Visor."
+        case .http(let status): return "Servidor indisponível (HTTP \(status))."
+        }
+    }
+}
+
 enum VisorAPI {
+    private static func sendControl(_ request: URLRequest) async throws {
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (_, response) = try await session.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200: return
+        case 401, 403: throw ControlError.denied
+        case 409: throw ControlError.changed
+        case let status: throw ControlError.http(status)
+        }
+    }
+
+    static func verifyControl(_ code: String) async throws {
+        let url = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/api/v1/widget/windows/control-access")!
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("Bearer " + code, forHTTPHeaderField: "Authorization")
+        try await sendControl(request)
+    }
     static func command(_ action: String, revision: String, code: String) async throws {
         let url = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/api/v1/widget/windows/commands")!
         var request = URLRequest(url: url, timeoutInterval: 12)
@@ -87,12 +116,7 @@ enum VisorAPI {
         request.setValue("Bearer " + code, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["action": action, "revision": revision])
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (_, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw VisorError.unavailable
-        }
+        try await sendControl(request)
     }
 
     static func read(_ code: String) async throws -> Snapshot {
@@ -108,5 +132,6 @@ enum VisorAPI {
         return try JSONDecoder().decode(Snapshot.self, from: data)
     }
 }
+
 
 

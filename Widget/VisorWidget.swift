@@ -59,7 +59,21 @@ struct CompleteReminder: AppIntent {
         do {
             try await VisorAPI.command("reminder_done", revision: revision, code: code)
             storage.set("hourglass", forKey: "reminderStatus")
-        } catch { storage.set("exclamationmark.circle", forKey: "reminderStatus") }
+            storage.removeObject(forKey: "reminderError")
+        } catch {
+            let explanation: String
+            switch error {
+            case ControlError.denied: explanation = "Confira o código de controle no app"
+            case ControlError.changed:
+                explanation = "O lembrete mudou. Atualizando…"
+                storage.removeObject(forKey: "lastTap")
+                storage.set(true, forKey: "refreshReminderConflict")
+            case ControlError.http(let status): explanation = "Servidor indisponível (\(status))"
+            default: explanation = "Falha de conexão. Tente novamente."
+            }
+            storage.set(explanation, forKey: "reminderError")
+            storage.set("exclamationmark.circle", forKey: "reminderStatus")
+        }
         storage.set(revision, forKey: "sentReminder")
         storage.set(Date.now, forKey: "messageTime")
         return .result()
@@ -111,6 +125,7 @@ private struct Entry: TimelineEntry {
     let deadline = storage.object(forKey: "reminderDeadline") as? Date ?? .distantPast
     let sent = storage.string(forKey: "sentReminder")
     let sentTime = storage.object(forKey: "messageTime") as? Date ?? .distantPast
+    let reminderError = storage.string(forKey: "reminderError")
     let status = storage.string(forKey: "reminderStatus")
 
     var entries: [Entry] {
@@ -159,7 +174,9 @@ private struct Provider: TimelineProvider {
             let recentlySent = (storage.object(forKey: "messageTime") as? Date ?? .distantPast).addingTimeInterval(120) > .now
             let interval: TimeInterval = recentlySent ? 20 : 300
             let lastTap = storage.object(forKey: "lastTap") as? Date ?? .distantPast
-            if let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
+            let forceRefresh = storage.bool(forKey: "refreshReminderConflict")
+            storage.removeObject(forKey: "refreshReminderConflict")
+            if !forceRefresh, let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
                 let due = cached.fetched.addingTimeInterval(interval)
                 completion(Timeline(entries: Entry(cached, offline: due < .now).entries, policy: .after(max(due, .now.addingTimeInterval(10)))))
                 return
@@ -263,7 +280,8 @@ private struct VisorView: View {
                     } else {
                         Image(systemName: "bell").foregroundStyle(accent).frame(width: 44)
                     }
-                    Text(reminders.isEmpty ? "Sem lembretes" : reminders[entry.index].title)
+                    let showError = entry.armed != entry.selectedRevision && entry.sent == entry.selectedRevision && entry.sentTime.addingTimeInterval(100) > entry.date
+                    Text(showError && entry.reminderError != nil ? entry.reminderError! : (reminders.isEmpty ? "Sem lembretes" : reminders[entry.index].title))
                         .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     if reminders.count > 1 {
                         arrow("chevron.left", "Lembrete anterior", (entry.index + reminders.count - 1) % reminders.count)
@@ -299,4 +317,5 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+
 
