@@ -174,7 +174,7 @@ private struct VisorView: View {
                     } else { Text("Agenda livre") }
                     Spacer(minLength: 0)
                     if entry.offline { Image(systemName: "clock.badge.exclamationmark").accessibilityLabel("Última leitura salva") }
-                }.font(.subheadline.weight(.semibold)).lineLimit(1).padding(.horizontal, 10).padding(.top, 5)
+                }.font(.footnote.weight(.regular)).foregroundStyle(.white.opacity(0.82)).lineLimit(1).padding(.horizontal, 8).padding(.top, 6)
                 Divider()
                 let current = snapshot.current
                 HStack(spacing: 6) {
@@ -197,10 +197,11 @@ private struct VisorView: View {
                         Image(systemName: state == "paused" ? "pause.fill" : "hand.raised.fill")
                     }
                 }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
+                .padding(.leading, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 let reminders = snapshot.reminders
                 HStack(spacing: 0) {
-                    Image(systemName: "bell").foregroundStyle(accent).padding(.trailing, 6)
+                    Image(systemName: "bell").foregroundStyle(accent).frame(width: 44)
                     Text(reminders.isEmpty ? "Sem lembretes" : reminders[entry.index].title)
                         .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     if reminders.count > 1 {
@@ -208,7 +209,7 @@ private struct VisorView: View {
                         Text("\(entry.index + 1)/\(reminders.count)").font(.caption2.monospacedDigit())
                         arrow("chevron.right", "Próximo lembrete", (entry.index + 1) % reminders.count)
                     }
-                }.padding(.horizontal, 8).frame(minHeight: 44).background(.white.opacity(0.09), in: Capsule())
+                }.padding(.trailing, 8).frame(minHeight: 44).background(.white.opacity(0.09), in: Capsule())
                 HStack(spacing: 4) {
                     shortcut("chat", "Chat", entry.chat)
                     shortcut("calendar", "Calendário", Destinations.calendar)
@@ -237,4 +238,3 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
-
