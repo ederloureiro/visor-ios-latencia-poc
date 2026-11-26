@@ -14,6 +14,7 @@ struct Snapshot: Codable {
     let current: Block?
     let next: Block?
     let reminders: [Reminder]
+    let revision: String?
     let updated: String
 }
 
@@ -28,6 +29,7 @@ enum Destinations {
 }
 
 struct Pairing: Codable {
+    var controlCode: String? = nil
     var chatURL: URL? = nil
     let code: String
     let generation: UUID
@@ -75,6 +77,21 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 enum VisorAPI {
+    static func command(_ action: String, revision: String, code: String) async throws {
+        let url = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/api/v1/widget/windows/commands")!
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + code, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["action": action, "revision": revision])
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (_, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw VisorError.unavailable
+        }
+    }
+
     static func read(_ code: String) async throws -> Snapshot {
         let url = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/api/v1/widget/windows")!
         var request = URLRequest(url: url, timeoutInterval: 15)
@@ -88,3 +105,4 @@ enum VisorAPI {
         return try JSONDecoder().decode(Snapshot.self, from: data)
     }
 }
+

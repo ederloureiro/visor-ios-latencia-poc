@@ -32,12 +32,54 @@ struct SelectReminder: AppIntent {
     }
 }
 
+struct ControlBlock: AppIntent {
+    static var title: LocalizedStringResource = "Controlar bloco"
+    static var isDiscoverable: Bool = false
+    static var openAppWhenRun: Bool = false
+    @Parameter(title: "Ação") var action: String
+    @Parameter(title: "Bloco") var revision: String
+    init() {}
+    init(_ action: String, _ revision: String) { self.action = action; self.revision = revision }
+
+    func perform() async throws -> some IntentResult {
+        guard let code = try Pairing.load().controlCode else { return .result() }
+        if action == "advance" {
+            storage.set(revision, forKey: "confirmRevision")
+            storage.set(Date.now, forKey: "confirmTime")
+            return .result()
+        }
+        if action == "confirm" {
+            guard storage.string(forKey: "confirmRevision") == revision,
+                  let date = storage.object(forKey: "confirmTime") as? Date,
+                  date.addingTimeInterval(20) > .now else {
+                storage.removeObject(forKey: "confirmRevision")
+                return .result()
+            }
+        }
+        storage.removeObject(forKey: "confirmRevision")
+        do {
+            try await VisorAPI.command(action == "confirm" ? "advance" : action, revision: revision, code: code)
+            storage.set("Aguardando Windows", forKey: "commandMessage")
+        } catch { storage.set("Confira a conexão e o código", forKey: "commandMessage") }
+        storage.set(revision, forKey: "messageRevision")
+        storage.set(Date.now, forKey: "messageTime")
+        return .result()
+    }
+}
+
 private struct Entry: TimelineEntry {
     let date = Date.now
     var snapshot: Snapshot?
     var index = 0
     var message = ""
     let chat = (try? Pairing.load())?.chatURL ?? Destinations.chat
+    let canControl = (try? Pairing.load())?.controlCode != nil
+    let confirmRevision = (storage.object(forKey: "confirmTime") as? Date ?? .distantPast).addingTimeInterval(20) > .now ? storage.string(forKey: "confirmRevision") : nil
+    var commandMessage: String? {
+        guard storage.string(forKey: "messageRevision") == snapshot?.revision,
+              (storage.object(forKey: "messageTime") as? Date ?? .distantPast).addingTimeInterval(100) > date else { return nil }
+        return storage.string(forKey: "commandMessage")
+    }
     var offline = false
 
     init(_ cached: Cached? = nil, message: String = "", offline: Bool = false) {
@@ -64,7 +106,8 @@ private struct Provider: TimelineProvider {
                 return
             }
             let cached = Cached.load(pairing)
-            let interval: TimeInterval = 300
+            let recentlySent = (storage.object(forKey: "messageTime") as? Date ?? .distantPast).addingTimeInterval(120) > .now
+            let interval: TimeInterval = recentlySent ? 20 : 300
             let lastTap = storage.object(forKey: "lastTap") as? Date ?? .distantPast
             if let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
                 let due = cached.fetched.addingTimeInterval(interval)
@@ -106,6 +149,12 @@ private struct VisorView: View {
         }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel(Text(label))
     }
 
+    private func control(_ action: String, _ revision: String, _ symbol: String, _ label: String) -> some View {
+        Button(intent: ControlBlock(action, revision)) {
+            Image(systemName: symbol).frame(width: 40, height: 32).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel(Text(label))
+    }
+
     private func shortcut(_ image: String, _ label: String, _ url: URL) -> some View {
         Link(destination: url) {
             Image(image).renderingMode(.template).resizable().scaledToFit()
@@ -125,14 +174,26 @@ private struct VisorView: View {
                     } else { Text("Agenda livre") }
                     Spacer(minLength: 0)
                     if entry.offline { Image(systemName: "clock.badge.exclamationmark").accessibilityLabel("Última leitura salva") }
-                }.font(.subheadline.weight(.semibold)).lineLimit(1)
+                }.font(.subheadline.weight(.semibold)).lineLimit(1).padding(.horizontal, 10).padding(.top, 5)
                 Divider()
                 let current = snapshot.current
                 HStack(spacing: 6) {
                     Circle().fill(light(current?.company ?? "")).frame(width: 9, height: 9)
                     Text(current?.company.nonEmpty ?? "AGENDA").fontWeight(.bold)
                     Text(current?.project.nonEmpty ?? current?.title ?? "Sem atividade programada")
-                    if let state = current?.work_state, ["paused", "suspended"].contains(state) {
+                    if entry.canControl, let revision = snapshot.revision, let state = current?.work_state,
+                       ["paused", "active"].contains(state) {
+                        Spacer(minLength: 0)
+                        if let message = entry.commandMessage { Text(message).font(.caption2) }
+                        else if entry.confirmRevision == revision {
+                            Text("Avançar?").font(.caption2)
+                            control("confirm", revision, "checkmark", "Confirmar avanço")
+                        } else {
+                            let paused = state == "paused"
+                            control(paused ? "resume" : "pause", revision, paused ? "play" : "pause", paused ? "Retomar" : "Pausar")
+                            control("advance", revision, "forward.end", "Avançar")
+                        }
+                    } else if let state = current?.work_state, ["paused", "suspended"].contains(state) {
                         Image(systemName: state == "paused" ? "pause.fill" : "hand.raised.fill")
                     }
                 }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
@@ -176,3 +237,4 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+

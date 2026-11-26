@@ -9,6 +9,7 @@ struct VisorPOCApp: App {
 private struct Setup: View {
     @State private var code = ""
     @Environment(\.openURL) private var openURL
+    @State private var controlCode = ""
     @State private var chat = ""
     @State private var busy = false
     @State private var message = ""
@@ -23,7 +24,7 @@ private struct Setup: View {
                         busy = true
                         defer { busy = false }
                         do {
-                            let pairing = Pairing(chatURL: (try? Pairing.load())?.chatURL, code: code.trimmingCharacters(in: .whitespacesAndNewlines), generation: UUID())
+                            let pairing = Pairing(controlCode: (try? Pairing.load())?.controlCode, chatURL: (try? Pairing.load())?.chatURL, code: code.trimmingCharacters(in: .whitespacesAndNewlines), generation: UUID())
                             let snapshot = try await VisorAPI.read(pairing.code)
                             try pairing.save()
                             code = ""
@@ -34,6 +35,20 @@ private struct Setup: View {
                 }.disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if busy { ProgressView() }
                 Text(message).font(.callout)
+            }
+            Section("Controle do bloco") {
+                SecureField("Código de controle do Windows", text: $controlCode)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Habilitar controles") {
+                    do {
+                        var pairing = try Pairing.load()
+                        pairing.controlCode = controlCode.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try pairing.save()
+                        controlCode = ""
+                        WidgetCenter.shared.reloadTimelines(ofKind: "VisorLatency")
+                        message = "Código de controle salvo."
+                    } catch { message = "Conecte primeiro com o código de leitura." }
+                }.disabled(controlCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Section("Atalho de chat") {
                 TextField("Link da conversa no ChatGPT", text: $chat)
@@ -66,3 +81,4 @@ private struct Setup: View {
         }
     }
 }
+
