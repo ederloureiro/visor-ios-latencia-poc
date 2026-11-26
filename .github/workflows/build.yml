@@ -1,0 +1,31 @@
+name: Compilar Visor
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gerar projeto
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Compilar para iPhone e conferir extensão
+        run: |
+          set -euo pipefail
+          xcodebuild -scheme VisorPOC -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          app=build/Build/Products/Release-iphoneos/VisorPOC.app
+          ext="$app/PlugIns/VisorWidget.appex"
+          test -x "$app/VisorPOC"
+          test -x "$ext/VisorWidget"
+          lipo -verify_arch arm64 "$ext/VisorWidget"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
+          mkdir Payload
+          cp -R "$app" Payload/
+          /usr/bin/zip -qry VisorPOC.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisorPOC-iPhone
+          path: VisorPOC.ipa
