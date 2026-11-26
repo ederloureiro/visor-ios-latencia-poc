@@ -150,8 +150,8 @@ private struct VisorView: View {
                 }.padding(.horizontal, 8).frame(minHeight: 44).background(.white.opacity(0.09), in: Capsule())
                 HStack(spacing: 4) {
                     shortcut("chat", "Chat", entry.chat)
-                    shortcut("calendar", "Calend·rio", Destinations.calendar)
-                    shortcut("diary", "Di·rio", Destinations.diary)
+                    shortcut("calendar", "Calend√°rio", Destinations.calendar)
+                    shortcut("diary", "Di√°rio", Destinations.diary)
                 }
             } else { Text(entry.message).font(.callout) }
         }

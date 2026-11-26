@@ -44,7 +44,7 @@ private struct Setup: View {
                         let value = chat.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !value.isEmpty {
                             guard let url = URL(string: value), Destinations.isChat(url) else {
-                                message = "Use um endereço https://chatgpt.com/."
+                                message = "Use um endereÃ§o https://chatgpt.com/."
                                 return
                             }
                             pairing.chatURL = url
