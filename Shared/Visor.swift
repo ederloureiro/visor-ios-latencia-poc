@@ -17,7 +17,18 @@ struct Snapshot: Codable {
     let updated: String
 }
 
+enum Destinations {
+    static let chat = URL(string: "https://chatgpt.com/")!
+    static let calendar = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/#agenda")!
+    static let diary = URL(string: "https://diario-ia-homologacao-b5f35fee.hoststack.page/#diary")!
+
+    static func isChat(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "chatgpt.com" && url.user == nil && url.password == nil && url.port == nil
+    }
+}
+
 struct Pairing: Codable {
+    var chatURL: URL? = nil
     let code: String
     let generation: UUID
 

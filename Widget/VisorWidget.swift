@@ -37,6 +37,7 @@ private struct Entry: TimelineEntry {
     var snapshot: Snapshot?
     var index = 0
     var message = ""
+    let chat = (try? Pairing.load())?.chatURL ?? Destinations.chat
     var offline = false
 
     init(_ cached: Cached? = nil, message: String = "", offline: Bool = false) {
@@ -105,8 +106,17 @@ private struct VisorView: View {
         }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel(Text(label))
     }
 
+    private func shortcut(_ image: String, _ label: String, _ url: URL) -> some View {
+        Link(destination: url) {
+            Image(image).renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 21, height: 21)
+                .foregroundStyle(accent)
+                .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(Text(label))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             if let snapshot = entry.snapshot {
                 HStack(spacing: 5) {
                     Text("PR√ìXIMO").font(.caption2.bold()).foregroundStyle(accent)
@@ -138,8 +148,14 @@ private struct VisorView: View {
                         arrow("chevron.right", "Pr√≥ximo lembrete", (entry.index + 1) % reminders.count)
                     }
                 }.padding(.horizontal, 8).frame(minHeight: 44).background(.white.opacity(0.09), in: Capsule())
+                HStack(spacing: 4) {
+                    shortcut("chat", "Chat", entry.chat)
+                    shortcut("calendar", "Calend·rio", Destinations.calendar)
+                    shortcut("diary", "Di·rio", Destinations.diary)
+                }
             } else { Text(entry.message).font(.callout) }
         }
+        .padding(.horizontal, 12).padding(.vertical, 6)
         .privacySensitive()
         .foregroundStyle(.white)
         .containerBackground(for: .widget) { Color(white: 0.15).opacity(0.86) }
@@ -156,6 +172,7 @@ struct VisorWidget: Widget {
         StaticConfiguration(kind: "VisorLatency", provider: Provider()) { VisorView(entry: $0) }
             .configurationDisplayName("Visor nativo")
             .description("Bloco atual, pr√≥ximo bloco e lembretes do Windows.")
+            .contentMarginsDisabled()
             .supportedFamilies([.systemMedium])
     }
 }
