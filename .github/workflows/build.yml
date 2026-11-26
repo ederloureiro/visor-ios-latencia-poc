@@ -24,7 +24,7 @@ jobs:
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist")" = com.apple.widgetkit-extension
           for bundle in "$ext" "$app"; do
             codesign --force --sign - --entitlements Visor.entitlements "$bundle"
-            codesign -d --entitlements - "$bundle" 2>/dev/null | python3 -c 'import sys, plistlib; assert plistlib.load(sys.stdin.buffer)["com.apple.security.application-groups"] == ["group.br.arq.ederloureiro.visor"]'
+            codesign -d --entitlements - "$bundle" 2>/dev/null | python3 -c 'import sys, plistlib; assert plistlib.loads(sys.stdin.buffer.read())["com.apple.security.application-groups"] == ["group.br.arq.ederloureiro.visor"]'
           done
           codesign --verify --deep "$app"
           mkdir Payload
@@ -34,5 +34,3 @@ jobs:
         with:
           name: VisorPOC-iPhone
           path: VisorPOC.ipa
-
-
