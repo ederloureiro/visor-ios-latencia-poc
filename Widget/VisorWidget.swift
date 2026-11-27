@@ -74,8 +74,18 @@ struct CompleteReminder: AppIntent {
             storage.set(explanation, forKey: "reminderError")
             storage.set("exclamationmark.circle", forKey: "reminderStatus")
         }
+        storage.set(Date.now, forKey: "reminderSentTime")
         storage.set(revision, forKey: "sentReminder")
         storage.set(Date.now, forKey: "messageTime")
+        return .result()
+    }
+}
+
+struct RefreshVisor: AppIntent {
+    static var title: LocalizedStringResource = "Atualizar Visor"
+    static var isDiscoverable: Bool = false
+    func perform() async throws -> some IntentResult {
+        storage.set(true, forKey: "refreshReminderConflict")
         return .result()
     }
 }
@@ -109,6 +119,7 @@ struct ControlBlock: AppIntent {
             try await VisorAPI.command(action == "confirm" ? "advance" : action, revision: revision, code: code)
             storage.set("Aguardando Windows", forKey: "commandMessage")
         } catch { storage.set("Confira a conexão e o código", forKey: "commandMessage") }
+        storage.set(Date.now, forKey: "blockSentTime")
         storage.set(revision, forKey: "messageRevision")
         storage.set(Date.now, forKey: "messageTime")
         return .result()
@@ -124,7 +135,7 @@ private struct Entry: TimelineEntry {
     let armed = storage.string(forKey: "armedReminder")
     let deadline = storage.object(forKey: "reminderDeadline") as? Date ?? .distantPast
     let sent = storage.string(forKey: "sentReminder")
-    let sentTime = storage.object(forKey: "messageTime") as? Date ?? .distantPast
+    let sentTime = storage.object(forKey: "reminderSentTime") as? Date ?? .distantPast
     let reminderError = storage.string(forKey: "reminderError")
     let status = storage.string(forKey: "reminderStatus")
 
@@ -139,6 +150,11 @@ private struct Entry: TimelineEntry {
     var entries: [Entry] {
         var dates = Set<Date>()
         if armed != nil, armed == selectedRevision, deadline > date { dates.insert(deadline) }
+        for key in ["reminderSentTime", "blockSentTime"] {
+            if let sent = storage.object(forKey: key) as? Date, sent.addingTimeInterval(100) > date {
+                dates.insert(sent.addingTimeInterval(100))
+            }
+        }
         if let nextStart, nextStart > date { dates.insert(nextStart) }
         return [self] + dates.sorted().map { boundary in
             var entry = self
@@ -158,7 +174,7 @@ private struct Entry: TimelineEntry {
     let confirmRevision = (storage.object(forKey: "confirmTime") as? Date ?? .distantPast).addingTimeInterval(20) > .now ? storage.string(forKey: "confirmRevision") : nil
     var commandMessage: String? {
         guard storage.string(forKey: "messageRevision") == snapshot?.revision,
-              (storage.object(forKey: "messageTime") as? Date ?? .distantPast).addingTimeInterval(100) > date else { return nil }
+              (storage.object(forKey: "blockSentTime") as? Date ?? .distantPast).addingTimeInterval(100) > date else { return nil }
         return storage.string(forKey: "commandMessage")
     }
     var offline = false
@@ -281,7 +297,9 @@ private struct VisorView: View {
                                     Image(systemName: "lock.fill").font(.caption2)
                                 }.foregroundStyle(accent).frame(minHeight: 32)
                             }.accessibilityLabel("Abrir o app para habilitar os controles")
-                        } else if let message = entry.commandMessage { Text(message).font(.caption2) }
+                        } else if let message = entry.commandMessage {
+                            Button(intent: RefreshVisor()) { Label(message, systemImage: "arrow.clockwise").font(.caption2) }.buttonStyle(.plain)
+                        }
                         else if entry.confirmRevision == revision {
                             Text("Avançar?").font(.caption2)
                             control("confirm", revision, "checkmark", "Confirmar avanço")
@@ -302,11 +320,17 @@ private struct VisorView: View {
                         let confirm = entry.armed == revision && entry.deadline > entry.date
                         let recent = entry.sent == revision && entry.sentTime.addingTimeInterval(100) > entry.date
                         let symbol = confirm ? "checkmark" : (recent ? entry.status ?? "bell" : "bell")
+                        if recent && entry.status == "hourglass" {
+                            Button(intent: RefreshVisor()) {
+                                Image(systemName: "hourglass").frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel("Atualizar estado no Windows")
+                        } else {
                         Button(intent: CompleteReminder(revision, confirm: confirm)) {
                             Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).foregroundStyle(accent)
-                        .disabled(recent && entry.status == "hourglass")
+
                         .accessibilityLabel(Text(confirm ? "Confirmar conclusão" : (recent && entry.status == "hourglass" ? "Aguardando Windows" : "Concluir lembrete")))
+                        }
                     } else {
                         Image(systemName: "bell").foregroundStyle(accent).frame(width: 44)
                     }
@@ -347,6 +371,7 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+
 
 
 
