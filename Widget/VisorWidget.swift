@@ -245,13 +245,27 @@ private struct VisorView: View {
                 Divider()
                 let current = snapshot.current
                 HStack(spacing: 6) {
-                    Circle().fill(light(current?.company ?? "")).frame(width: 9, height: 9)
+                    let color = light(current?.company ?? "")
+                    Circle().fill(color).frame(width: 9, height: 9)
+                        .background {
+                            Circle().fill(RadialGradient(colors: [color.opacity(0.85), color.opacity(0.32), .clear],
+                                                         center: .center, startRadius: 2, endRadius: 11))
+                                .frame(width: 22, height: 22)
+                        }
                     Text(current?.company.nonEmpty ?? "AGENDA").fontWeight(.bold)
                     Text(current?.project.nonEmpty ?? current?.title ?? "Sem atividade programada")
-                    if entry.canControl, let revision = snapshot.revision, let state = current?.work_state,
+                    if let revision = snapshot.revision, let state = current?.work_state,
                        ["paused", "active"].contains(state) {
                         Spacer(minLength: 0)
-                        if let message = entry.commandMessage { Text(message).font(.caption2) }
+                        if !entry.canControl {
+                            Link(destination: URL(string: "visor-control://setup")!) {
+                                HStack(spacing: 9) {
+                                    Image(systemName: state == "paused" ? "play" : "pause")
+                                    Image(systemName: "forward.end")
+                                    Image(systemName: "lock.fill").font(.caption2)
+                                }.foregroundStyle(accent).frame(minHeight: 32)
+                            }.accessibilityLabel("Abrir o app para habilitar os controles")
+                        } else if let message = entry.commandMessage { Text(message).font(.caption2) }
                         else if entry.confirmRevision == revision {
                             Text("Avançar?").font(.caption2)
                             control("confirm", revision, "checkmark", "Confirmar avanço")
@@ -317,5 +331,6 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+
 
 
