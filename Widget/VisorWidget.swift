@@ -128,11 +128,27 @@ private struct Entry: TimelineEntry {
     let reminderError = storage.string(forKey: "reminderError")
     let status = storage.string(forKey: "reminderStatus")
 
+    var nextStart: Date? {
+        guard let stamp = snapshot?.next?.start else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "America/Sao_Paulo")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return formatter.date(from: String(stamp.prefix(16)))
+    }
     var entries: [Entry] {
-        guard armed != nil, armed == selectedRevision, deadline > date else { return [self] }
-        var expired = self
-        expired.date = deadline
-        return [self, expired]
+        var dates = Set<Date>()
+        if armed != nil, armed == selectedRevision, deadline > date { dates.insert(deadline) }
+        if let nextStart, nextStart > date { dates.insert(nextStart) }
+        return [self] + dates.sorted().map { boundary in
+            var entry = self
+            entry.date = boundary
+            return entry
+        }
+    }
+    func refresh(by requested: Date) -> Date {
+        guard let nextStart, nextStart > date else { return requested }
+        return min(requested, nextStart)
     }
     var snapshot: Snapshot?
     var index = 0
@@ -176,9 +192,9 @@ private struct Provider: TimelineProvider {
             let lastTap = storage.object(forKey: "lastTap") as? Date ?? .distantPast
             let forceRefresh = storage.bool(forKey: "refreshReminderConflict")
             storage.removeObject(forKey: "refreshReminderConflict")
-            if !forceRefresh, let cached, cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
+            if !forceRefresh, let cached, (lastTap.addingTimeInterval(8) > .now || (Entry(cached).nextStart ?? .distantFuture) > .now), cached.fetched.addingTimeInterval(interval) > .now || lastTap.addingTimeInterval(8) > .now {
                 let due = cached.fetched.addingTimeInterval(interval)
-                completion(Timeline(entries: Entry(cached, offline: due < .now).entries, policy: .after(max(due, .now.addingTimeInterval(10)))))
+                completion(Timeline(entries: Entry(cached, offline: due < .now).entries, policy: .after(Entry(cached).refresh(by: max(due, .now.addingTimeInterval(10))))))
                 return
             }
             let entry: Entry
@@ -193,7 +209,7 @@ private struct Provider: TimelineProvider {
             } catch {
                 entry = Entry(cached, message: "HostStack indisponível.", offline: true)
             }
-            completion(Timeline(entries: entry.entries, policy: .after(.now.addingTimeInterval(interval))))
+            completion(Timeline(entries: entry.entries, policy: .after(entry.refresh(by: .now.addingTimeInterval(interval)))))
         }
     }
 }
@@ -236,9 +252,9 @@ private struct VisorView: View {
             if let snapshot = entry.snapshot {
                 HStack(spacing: 5) {
                     Text("PRÓXIMO").font(.caption2.bold()).foregroundStyle(accent)
-                    if let next = snapshot.next {
+                    if let next = snapshot.next, let start = entry.nextStart, start > entry.date {
                         Text(String(next.start.dropFirst(11).prefix(5)) + " · " + next.title)
-                    } else { Text("Agenda livre") }
+                    } else { Text(snapshot.next == nil ? "Agenda livre" : "Aguardando atualização") }
                     Spacer(minLength: 0)
                     if entry.offline { Image(systemName: "clock.badge.exclamationmark").accessibilityLabel("Última leitura salva") }
                 }.font(.footnote.weight(.regular)).foregroundStyle(.white.opacity(0.82)).lineLimit(1).padding(.horizontal, 8).padding(.top, 6)
@@ -331,6 +347,7 @@ struct VisorWidget: Widget {
             .supportedFamilies([.systemMedium])
     }
 }
+
 
 
 
